@@ -382,7 +382,9 @@ agent.register_tool_set(set);
 
 ## Reasoning / extended thinking
 
-- Claude: `.thinking(ThinkingConfig::Budget(2048))` → Anthropic `thinking`.
+- Claude: `.thinking(ThinkingConfig::Adaptive)` or `Budget(2048)` → Anthropic `thinking`, in the
+  form the model takes, with summarized thinking text. `output_config.effort` via `extra` is fitted
+  to the model's levels (dropped where it has none).
 - OpenAI: `reasoning_effort` via the request `extra` passthrough (reasoning models only).
 
 ## Examples

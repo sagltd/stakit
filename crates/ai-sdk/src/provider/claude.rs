@@ -37,7 +37,7 @@ mod usage_presence_test;
 use accum::Accum;
 mod sse;
 
-use models::{ThinkingOff, rules_for};
+use models::{EffortLevels, ThinkingOff, rules_for};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -205,6 +205,30 @@ fn effort_requires_thinking(extra: &Map<String, Value>) -> bool {
     matches!(effort, Some("xhigh" | "max"))
 }
 
+/// Puts `output_config.effort` on a level the model takes, or leaves it out.
+fn fit_effort(extra: &mut Map<String, Value>, levels: EffortLevels) {
+    let Some(config) = extra
+        .get_mut("output_config")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(level) = config.get("effort").and_then(Value::as_str) else {
+        return;
+    };
+    match levels.fit(level).map(ToOwned::to_owned) {
+        Some(level) => {
+            config.insert("effort".into(), json!(level));
+        }
+        None => {
+            config.remove("effort");
+        }
+    }
+    if config.is_empty() {
+        extra.remove("output_config");
+    }
+}
+
 /// The `thinking` field for a fitted request, if any.
 fn thinking_field(
     thinking: ThinkingConfig,
@@ -212,7 +236,9 @@ fn thinking_field(
     extra: &Map<String, Value>,
 ) -> Option<Value> {
     match thinking {
-        ThinkingConfig::Adaptive => Some(json!({ "type": "adaptive" })),
+        // Since Opus 4.7 the default display is `omitted`: thinking blocks
+        // arrive empty. Asked for, thinking is shown (it costs the same).
+        ThinkingConfig::Adaptive => Some(json!({ "type": "adaptive", "display": "summarized" })),
         ThinkingConfig::Budget(budget) => {
             Some(json!({ "type": "enabled", "budget_tokens": budget }))
         }
@@ -278,13 +304,18 @@ fn build_body(model: &str, req: &ChatRequest, stream: bool) -> Value {
     if !req.stop_sequences.is_empty() {
         body.insert("stop_sequences".into(), json!(req.stop_sequences));
     }
-    if let Some(thinking) = thinking_field(req.thinking, rules_for(model).thinking_off, &req.extra)
-    {
+    let rules = rules_for(model);
+    let mut extra = req.extra.clone();
+    fit_effort(&mut extra, rules.effort);
+    if !rules.capabilities.sampling_params {
+        // As `temperature`: these models answer 400.
+        extra.remove("top_p");
+        extra.remove("top_k");
+    }
+    if let Some(thinking) = thinking_field(req.thinking, rules.thinking_off, &extra) {
         body.insert("thinking".into(), thinking);
     }
-    for (k, v) in &req.extra {
-        body.insert(k.clone(), v.clone());
-    }
+    body.extend(extra);
     Value::Object(body)
 }
 
@@ -702,7 +733,10 @@ mod tests {
         // Opus 4.8 rejects budgets: the same request is sent as adaptive.
         req.model = "claude-opus-4-8".into();
         let body = build_request_body(&req);
-        assert_eq!(body["thinking"], json!({ "type": "adaptive" }));
+        assert_eq!(
+            body["thinking"],
+            json!({ "type": "adaptive", "display": "summarized" })
+        );
 
         req.thinking = ThinkingConfig::Off;
         let body = build_request_body(&req);

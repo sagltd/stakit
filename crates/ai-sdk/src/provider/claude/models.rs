@@ -20,6 +20,32 @@ pub(super) enum ThinkingOff {
     BetweenTools,
 }
 
+/// The `output_config.effort` levels a model takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EffortLevels {
+    /// The field itself is a 400 (Sonnet / Haiku 4.5 and older).
+    None,
+    /// `low`, `medium`, `high` (Opus 4.5).
+    UpToHigh,
+    /// All but `xhigh` (Opus / Sonnet 4.6).
+    WithoutXhigh,
+    /// `low`, `medium`, `high`, `xhigh`, `max`.
+    All,
+}
+
+impl EffortLevels {
+    /// The nearest level the model takes; `None` leaves the field out.
+    pub(super) fn fit(self, level: &str) -> Option<&str> {
+        match (self, level) {
+            (Self::None, _) => None,
+            // OpenAI's lowest reasoning level.
+            (_, "minimal") => Some("low"),
+            (Self::UpToHigh, "xhigh" | "max") | (Self::WithoutXhigh, "xhigh") => Some("high"),
+            (_, level) => Some(level),
+        }
+    }
+}
+
 /// What one Claude model accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModelRules {
@@ -27,6 +53,8 @@ pub(super) struct ModelRules {
     pub(super) capabilities: ProviderCapabilities,
     /// The wire form of thinking-off.
     pub(super) thinking_off: ThinkingOff,
+    /// The effort levels it takes.
+    pub(super) effort: EffortLevels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +78,7 @@ const fn rules(
     sampling_params: bool,
     max_output_tokens: Option<u32>,
     thinking_off: ThinkingOff,
+    effort: EffortLevels,
 ) -> ModelRules {
     ModelRules {
         capabilities: ProviderCapabilities {
@@ -61,12 +90,25 @@ const fn rules(
             max_output_tokens,
         },
         thinking_off,
+        effort,
     }
 }
 
 /// Claude 4.5 and older (Haiku 4.5 included): budget thinking, sampling, forced
 /// tools; no thinking unless asked.
-const LEGACY: ModelRules = rules(true, ThinkingSupport::Budget, true, None, ThinkingOff::Omit);
+const LEGACY: ModelRules = rules(
+    true,
+    ThinkingSupport::Budget,
+    true,
+    None,
+    ThinkingOff::Omit,
+    EffortLevels::None,
+);
+/// Opus 4.5: as [`LEGACY`], plus the first effort levels.
+const OPUS_4_5: ModelRules = ModelRules {
+    effort: EffortLevels::UpToHigh,
+    ..LEGACY
+};
 /// Opus / Sonnet 4.6: adaptive thinking, sampling still accepted.
 const ADAPTIVE_WITH_SAMPLING: ModelRules = rules(
     true,
@@ -74,6 +116,7 @@ const ADAPTIVE_WITH_SAMPLING: ModelRules = rules(
     true,
     LARGE_OUTPUT,
     ThinkingOff::Omit,
+    EffortLevels::WithoutXhigh,
 );
 /// Opus 4.7 / 4.8: sampling parameters removed; no thinking unless asked.
 const ADAPTIVE: ModelRules = rules(
@@ -82,6 +125,7 @@ const ADAPTIVE: ModelRules = rules(
     false,
     LARGE_OUTPUT,
     ThinkingOff::Omit,
+    EffortLevels::All,
 );
 /// Opus 5, Sonnet 5, Haiku 5.5: adaptive thinking runs unless `disabled`.
 const THINKING_BY_DEFAULT: ModelRules = rules(
@@ -90,6 +134,7 @@ const THINKING_BY_DEFAULT: ModelRules = rules(
     false,
     LARGE_OUTPUT,
     ThinkingOff::Disabled,
+    EffortLevels::All,
 );
 /// Sonnet 5.5: no forced tool choice; `between_tools` is its thinking-off.
 const SONNET_5_5: ModelRules = rules(
@@ -98,6 +143,7 @@ const SONNET_5_5: ModelRules = rules(
     false,
     LARGE_OUTPUT,
     ThinkingOff::BetweenTools,
+    EffortLevels::All,
 );
 /// Fable 5 / Mythos 5: thinking always on, forced tool choice still accepted.
 const ALWAYS_THINKING: ModelRules = rules(
@@ -106,6 +152,7 @@ const ALWAYS_THINKING: ModelRules = rules(
     false,
     LARGE_OUTPUT,
     ThinkingOff::Omit,
+    EffortLevels::All,
 );
 /// Opus 5.5, Fable / Mythos 5.1, and anything newer or unknown: thinking
 /// always on, no forced tool choice, no sampling.
@@ -115,6 +162,7 @@ const NEWEST: ModelRules = rules(
     false,
     LARGE_OUTPUT,
     ThinkingOff::Omit,
+    EffortLevels::All,
 );
 
 fn parse_family(token: &str) -> Option<Family> {
@@ -154,6 +202,7 @@ pub(super) fn rules_for(model: &str) -> ModelRules {
     };
     match family {
         Family::Opus => match version {
+            (4, 5) => OPUS_4_5,
             v if v < (4, 6) => LEGACY,
             v if v < (4, 7) => ADAPTIVE_WITH_SAMPLING,
             v if v < (5, 0) => ADAPTIVE,
@@ -215,6 +264,8 @@ mod tests {
             ("claude-haiku-4-5-20251001", LEGACY),
             ("claude-sonnet-4-5", LEGACY),
             ("claude-3-7-sonnet-20250219", LEGACY),
+            ("claude-opus-4-1-20250805", LEGACY),
+            ("claude-opus-4-5-20251101", OPUS_4_5),
             ("claude-opus-4-6", ADAPTIVE_WITH_SAMPLING),
             ("claude-sonnet-4-6", ADAPTIVE_WITH_SAMPLING),
             ("claude-opus-4-8", ADAPTIVE),
@@ -223,6 +274,8 @@ mod tests {
             ("claude-haiku-5-5", THINKING_BY_DEFAULT),
             ("claude-sonnet-5-5", SONNET_5_5),
             ("claude-opus-5-5", NEWEST),
+            ("claude-opus-5-6", NEWEST),
+            ("claude-sonnet-5-6", NEWEST),
             ("claude-fable-5", ALWAYS_THINKING),
             ("claude-fable-5-1", NEWEST),
             ("claude-mythos-5-1", NEWEST),

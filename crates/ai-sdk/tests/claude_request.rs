@@ -89,7 +89,7 @@ fn adaptive_thinking_is_sent_as_adaptive_to_5_5_models() {
         let body = thinking_body(model, ThinkingConfig::Adaptive);
         assert_eq!(
             body["thinking"],
-            json!({ "type": "adaptive" }),
+            json!({ "type": "adaptive", "display": "summarized" }),
             "{model}: {body:#}"
         );
     }
@@ -101,7 +101,7 @@ fn a_thinking_budget_becomes_adaptive_on_adaptive_models() {
         let body = thinking_body(model, ThinkingConfig::Budget(3000));
         assert_eq!(
             body["thinking"],
-            json!({ "type": "adaptive" }),
+            json!({ "type": "adaptive", "display": "summarized" }),
             "{model}: {body:#}"
         );
     }
@@ -220,4 +220,54 @@ fn claude_models_declare_their_capabilities() {
     assert!(legacy.sampling_params && legacy.forced_tool_choice);
     assert_eq!(legacy.thinking, ThinkingSupport::Budget);
     assert!(legacy.prompt_cache && legacy.vision);
+}
+
+#[test]
+fn effort_is_fitted_to_the_levels_each_model_takes() {
+    let cases = [
+        ("claude-haiku-4-5", "low", None),
+        ("claude-sonnet-4-5", "high", None),
+        ("claude-opus-4-5-20251101", "max", Some("high")),
+        ("claude-opus-4-5-20251101", "medium", Some("medium")),
+        ("claude-sonnet-4-6", "xhigh", Some("high")),
+        ("claude-sonnet-4-6", "max", Some("max")),
+        ("claude-opus-5-6", "xhigh", Some("xhigh")),
+        ("claude-haiku-5-5", "minimal", Some("low")),
+    ];
+    for (model, asked, sent) in cases {
+        let mut req = ChatRequest::new(model);
+        req.extra
+            .insert("output_config".into(), json!({ "effort": asked }));
+        let body = claude_body(&req);
+        let expected = sent.map(|level| json!({ "effort": level }));
+        assert_eq!(
+            body.get("output_config"),
+            expected.as_ref(),
+            "{model} {asked}"
+        );
+    }
+}
+
+#[test]
+fn a_dropped_effort_keeps_the_rest_of_output_config() {
+    let mut req = ChatRequest::new("claude-haiku-4-5");
+    let format = json!({ "type": "json_schema", "schema": { "type": "object" } });
+    req.extra.insert(
+        "output_config".into(),
+        json!({ "effort": "high", "format": format }),
+    );
+    let body = claude_body(&req);
+    assert_eq!(body["output_config"], json!({ "format": format }));
+}
+
+#[test]
+fn top_p_and_top_k_are_dropped_where_sampling_is_not_accepted() {
+    for (model, kept) in [("claude-opus-5-6", false), ("claude-haiku-4-5", true)] {
+        let mut req = request(model);
+        req.extra.insert("top_p".into(), json!(0.9));
+        req.extra.insert("top_k".into(), json!(40));
+        let body = claude_body(&req);
+        assert_eq!(body.get("top_p").is_some(), kept, "{model}: {body:#}");
+        assert_eq!(body.get("top_k").is_some(), kept, "{model}: {body:#}");
+    }
 }
