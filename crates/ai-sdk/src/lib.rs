@@ -67,6 +67,8 @@ pub use futures::future::BoxFuture;
 /// The `#[tool]` attribute macro.
 pub use stakit_ai_sdk_derive::tool;
 
+#[cfg(feature = "claude")]
+pub use provider::claude::thinks_unasked as claude_thinks_unasked;
 /// The built-in Anthropic Claude provider.
 #[cfg(feature = "claude")]
 pub use provider::claude::{ClaudeClient, ClaudeModel};

@@ -11,9 +11,11 @@ use crate::provider::{ProviderCapabilities, ThinkingSupport};
 /// How [`ThinkingConfig::Off`](crate::ThinkingConfig::Off) is sent to a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThinkingOff {
-    /// Omit `thinking`: the model thinks only when asked — or it always thinks
-    /// and cannot be turned off (Opus 5.5, Fable, Mythos).
+    /// Omit `thinking`: the model thinks only when asked.
     Omit,
+    /// Omit `thinking`, but the model always thinks: nothing turns it off
+    /// (Opus 5.5 and newer, Sonnet 5.6, Fable, Mythos).
+    Never,
     /// `{"type": "disabled"}`: omitting the field would run adaptive thinking.
     Disabled,
     /// `{"type": "between_tools"}`: Sonnet 5.5's lowest setting (`disabled` is a 400).
@@ -151,7 +153,7 @@ const ALWAYS_THINKING: ModelRules = rules(
     ThinkingSupport::Adaptive,
     false,
     LARGE_OUTPUT,
-    ThinkingOff::Omit,
+    ThinkingOff::Never,
     EffortLevels::All,
 );
 /// Opus 5.5, Fable / Mythos 5.1, and anything newer or unknown: thinking
@@ -161,7 +163,7 @@ const NEWEST: ModelRules = rules(
     ThinkingSupport::Adaptive,
     false,
     LARGE_OUTPUT,
-    ThinkingOff::Omit,
+    ThinkingOff::Never,
     EffortLevels::All,
 );
 
@@ -228,6 +230,19 @@ pub(super) fn rules_for(model: &str) -> ModelRules {
     }
 }
 
+/// Whether `model` can think without being asked, and so bill output tokens it
+/// never shows. `is_off`: the request turns thinking off (as far as the model
+/// allows) instead of leaving `thinking` out.
+#[must_use]
+pub fn thinks_unasked(model: &str, is_off: bool) -> bool {
+    match rules_for(model).thinking_off {
+        ThinkingOff::Omit => false,
+        ThinkingOff::Disabled => !is_off,
+        // `between_tools` still thinks between tool calls.
+        ThinkingOff::BetweenTools | ThinkingOff::Never => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,6 +299,25 @@ mod tests {
         ];
         for (model, expected) in cases {
             assert_eq!(rules_for(model), expected, "{model}");
+        }
+    }
+
+    #[test]
+    fn newer_models_think_unasked_and_the_newest_cannot_stop() {
+        // (model, `thinking` left out, thinking turned off)
+        let cases = [
+            ("claude-haiku-4-5", false, false),
+            ("claude-opus-4-8", false, false),
+            ("claude-haiku-5-5", true, false),
+            ("claude-sonnet-5", true, false),
+            ("claude-sonnet-5-5", true, true),
+            ("claude-sonnet-5-6", true, true),
+            ("claude-opus-5-6", true, true),
+            ("claude-fable-5", true, true),
+        ];
+        for (model, omitted, off) in cases {
+            assert_eq!(thinks_unasked(model, false), omitted, "{model}");
+            assert_eq!(thinks_unasked(model, true), off, "{model}");
         }
     }
 }

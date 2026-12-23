@@ -37,6 +37,7 @@ mod usage_presence_test;
 use accum::Accum;
 mod sse;
 
+pub use models::thinks_unasked;
 use models::{EffortLevels, ThinkingOff, rules_for};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
@@ -244,7 +245,7 @@ fn thinking_field(
         }
         ThinkingConfig::Off if effort_requires_thinking(extra) => None,
         ThinkingConfig::Off => match off {
-            ThinkingOff::Omit => None,
+            ThinkingOff::Omit | ThinkingOff::Never => None,
             ThinkingOff::Disabled => Some(json!({ "type": "disabled" })),
             ThinkingOff::BetweenTools => Some(json!({ "type": "between_tools" })),
         },
