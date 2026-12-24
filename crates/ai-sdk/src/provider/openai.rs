@@ -433,7 +433,7 @@ fn map_usage(usage: &Value) -> Usage {
         input_tokens: n("prompt_tokens")
             .saturating_sub(cache_read_tokens)
             .saturating_sub(cache_create_tokens),
-        output_tokens: n("completion_tokens"),
+        output_tokens: usage::output_tokens(usage).unwrap_or_else(|| n("completion_tokens")),
         cache_create_tokens,
         cache_create_1h_tokens: 0,
         cache_read_tokens,

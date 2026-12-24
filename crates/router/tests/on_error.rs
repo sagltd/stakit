@@ -43,15 +43,21 @@ fn explode_stream(_params: In) -> impl futures::Stream<Item = Result<u32, Error>
     }
 }
 
+/// What the client gets when it calls `explode`: always a 500.
+fn answer_of_explode(router: &Router<(), ()>) -> serde_json::Value {
+    let name = <explode as Endpoint>::ACTION;
+    let mut out = block_on(router.on_request((), payload(name, json!(null))));
+    let env = out[name].take();
+    assert_eq!(env["error"]["code"], 500);
+    env
+}
+
 // --- default: identity (no hook) ---
 
 #[test]
 fn default_hook_is_identity() {
-    let name = <explode as Endpoint>::ACTION;
     let router = Router::builder().ctx(()).register(explode).build();
-    let out = block_on(router.on_request((), payload(name, json!(null))));
-    let env = &out[name];
-    assert_eq!(env["error"]["code"], 500);
+    let env = answer_of_explode(&router);
     // Internal errors are already generic by default; the hook didn't alter it.
     assert_eq!(env["error"]["message"], "internal server error");
 }
@@ -60,15 +66,12 @@ fn default_hook_is_identity() {
 
 #[test]
 fn prod_hook_redacts_message_and_code() {
-    let name = <explode as Endpoint>::ACTION;
     let router = Router::builder()
         .ctx(())
         .on_error(|e| Error::new(e.code, "request failed"))
         .register(explode)
         .build();
-    let out = block_on(router.on_request((), payload(name, json!(null))));
-    let env = &out[name];
-    assert_eq!(env["error"]["code"], 500);
+    let env = answer_of_explode(&router);
     assert_eq!(env["error"]["message"], "request failed");
     // The leaked DB URL never reaches the wire under any message.
     assert!(!env.to_string().contains("hunter2"));
@@ -78,7 +81,6 @@ fn prod_hook_redacts_message_and_code() {
 
 #[test]
 fn dev_hook_can_surface_detail_for_developers() {
-    let name = <explode as Endpoint>::ACTION;
     let router = Router::builder()
         .ctx(())
         // In dev we *want* the gory detail; the hook receives the `Error` and can
@@ -89,9 +91,7 @@ fn dev_hook_can_surface_detail_for_developers() {
         })
         .register(explode)
         .build();
-    let out = block_on(router.on_request((), payload(name, json!(null))));
-    let env = &out[name];
-    assert_eq!(env["error"]["code"], 500);
+    let env = answer_of_explode(&router);
     assert_eq!(
         env["error"]["message"],
         "[dev] postgres://admin:hunter2@db:5432 connection refused"

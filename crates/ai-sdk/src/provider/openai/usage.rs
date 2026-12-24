@@ -58,9 +58,21 @@ pub(super) fn merge_usage(current: &mut Value, update: &Value) -> Result<(), Pro
     validate_reported_total(current)
 }
 
+/// Output tokens: `completion_tokens`, or what `total_tokens` leaves after the
+/// prompt when that is more. Gemini's compatible endpoint may count thinking
+/// in the total only; `OpenAI`'s total is the plain sum.
+pub(super) fn output_tokens(value: &Value) -> Option<u64> {
+    let count = |key: &str| value.get(key).and_then(Value::as_u64);
+    let completion = count("completion_tokens")?;
+    let rest = count("total_tokens")
+        .zip(count("prompt_tokens"))
+        .map_or(0, |(total, prompt)| total.saturating_sub(prompt));
+    Some(completion.max(rest))
+}
+
 fn validate_subsets(value: &Value) -> Result<(), ProviderError> {
     let prompt = value.get("prompt_tokens").and_then(Value::as_u64);
-    let output = value.get("completion_tokens").and_then(Value::as_u64);
+    let output = output_tokens(value);
     let detail = |group: &str, field: &str| {
         value
             .get(group)
@@ -84,6 +96,8 @@ fn validate_subsets(value: &Value) -> Result<(), ProviderError> {
     Ok(())
 }
 
+/// A total below its parts is no usage; one above them is uncounted output
+/// ([`output_tokens`]).
 fn validate_reported_total(value: &Value) -> Result<(), ProviderError> {
     let Some(total) = value.get("total_tokens").and_then(Value::as_u64) else {
         return Ok(());
@@ -94,9 +108,9 @@ fn validate_reported_total(value: &Value) -> Result<(), ProviderError> {
     ) else {
         return Ok(());
     };
-    if prompt.checked_add(output) != Some(total) {
+    if prompt.checked_add(output).is_none_or(|sum| sum > total) {
         return Err(decode_error(
-            "OpenAI total usage does not match prompt and completion tokens",
+            "OpenAI total usage is less than prompt and completion tokens",
         ));
     }
     Ok(())
