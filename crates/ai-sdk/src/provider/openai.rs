@@ -1,4 +1,4 @@
-//! `OpenAI` provider (Chat Completions API).
+//! `OpenAI` provider (Chat Completions API; [`responses`] is the Responses API).
 //!
 //! Maps the unified [`ChatRequest`] to `OpenAI`'s Chat Completions wire format and
 //! back. Tool results become separate `role: "tool"` messages; assistant tool
@@ -23,12 +23,14 @@ use crate::{CacheCapabilities, ProviderCapabilities, ProviderError, SystemPrompt
 mod accum;
 mod capabilities;
 mod response;
+mod responses;
 mod sse;
 mod usage;
 #[cfg(test)]
 mod usage_presence_test;
 use accum::Accum;
 use response::parse_response;
+pub use responses::OpenAiResponsesModel;
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com";
 /// Max in-flight tool-call buffers a stream may open. A hostile stream could
@@ -74,13 +76,27 @@ impl OpenAiClient {
         path: "/v1/chat/completions"
     );
 
-    /// Mints an [`OpenAiModel`] for the given model id.
+    /// Mints an [`OpenAiModel`] (Chat Completions) for the given model id.
     #[must_use]
     pub fn model(&self, model: impl Into<String>) -> OpenAiModel {
         OpenAiModel {
             client: self.clone(),
             model: model.into(),
         }
+    }
+
+    /// Mints an [`OpenAiResponsesModel`] (Responses API) for the given model
+    /// id: the API where `OpenAI`'s newer models reason and call tools in one
+    /// request. An endpoint override must then be a Responses URL.
+    #[must_use]
+    pub fn responses(&self, model: impl Into<String>) -> OpenAiResponsesModel {
+        OpenAiResponsesModel::new(self.model(model))
+    }
+
+    /// Posts `body` to `path` (or the endpoint override) with the API key.
+    async fn send(&self, path: &str, body: &Value) -> Result<reqwest::Response, ProviderError> {
+        let request = self.config.post(path, body);
+        send(request.map(|request| request.bearer_auth(&self.config.api_key))).await
     }
 }
 
@@ -151,8 +167,7 @@ impl Provider for OpenAiModel {
 
 impl OpenAiModel {
     async fn send(&self, body: &Value) -> Result<reqwest::Response, ProviderError> {
-        let request = self.client.config.post("/v1/chat/completions", body);
-        send(request.map(|request| request.bearer_auth(&self.client.config.api_key))).await
+        self.client.send("/v1/chat/completions", body).await
     }
 }
 
@@ -196,7 +211,7 @@ fn build_body(model: &str, req: &ChatRequest, stream: bool) -> Value {
     body.insert("max_completion_tokens".into(), json!(max_tokens));
     if capabilities::is_registered_chat_model(model) {
         // These models allow Chat Completions tools only without reasoning.
-        // Reasoning with tools requires a separate Responses API adapter.
+        // For reasoning with tools use [`OpenAiClient::responses`].
         body.insert("reasoning_effort".into(), json!("none"));
     }
     body.insert(
@@ -293,6 +308,22 @@ fn map_user_parts(parts: &[UserContent], out: &mut Vec<Value>) {
     }
 }
 
+/// Inline bytes as the `data:` URL `OpenAI` takes.
+fn data_url(media_type: &str, data: &[u8]) -> String {
+    use base64::Engine as _;
+    let payload = base64::engine::general_purpose::STANDARD.encode(data);
+    format!("data:{media_type};base64,{payload}")
+}
+
+/// The file name `OpenAI` requires beside inline file data.
+fn file_name(media_type: &str) -> &'static str {
+    if media_type == "application/pdf" {
+        "document.pdf"
+    } else {
+        "document"
+    }
+}
+
 /// Maps a [`Document`] to an `OpenAI` `file` content part. Chat Completions
 /// has no URL form, so a URL document degrades to its address as text.
 fn map_document_part(doc: &Document) -> Value {
@@ -302,18 +333,11 @@ fn map_document_part(doc: &Document) -> Value {
             json!({ "type": "file", "file": { "file_id": &**file_id } })
         }
         Document::Base64 { media_type, data } => {
-            use base64::Engine as _;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-            let filename = if &**media_type == "application/pdf" {
-                "document.pdf"
-            } else {
-                "document"
-            };
             json!({
                 "type": "file",
                 "file": {
-                    "filename": filename,
-                    "file_data": format!("data:{};base64,{b64}", &**media_type),
+                    "filename": file_name(media_type),
+                    "file_data": data_url(media_type, data),
                 },
             })
         }
@@ -327,14 +351,11 @@ fn map_image_block(img: &Image) -> Value {
             json!({ "type": "image_url", "image_url": { "url": &**url } })
         }
         Image::Base64 { media_type, data } => {
-            use base64::Engine as _;
             // note: base64 is re-encoded on every step when the same inline image
             // is replayed. Caching it would need an `OnceLock` inside
             // `Image::Base64`, which breaks the enum's `PartialEq`/`Eq`/`Serialize`
             // derives; prefer `Image::Url`/`Image::FileId` for repeated images.
-            let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-            let data_uri = format!("data:{};base64,{b64}", &**media_type);
-            json!({ "type": "image_url", "image_url": { "url": data_uri } })
+            json!({ "type": "image_url", "image_url": { "url": data_url(media_type, data) } })
         }
         Image::FileId { file_id } => {
             // OpenAI file input uses the "input_image" type with file_id.

@@ -38,6 +38,9 @@ pub const DEFAULT_RESPONSE_BYTE_LIMIT: usize = 8 * 1024 * 1024;
 /// Maximum bytes in one SSE line or event payload for built-in providers.
 /// These are payload limits, not bounds on allocator, JSON or transport memory.
 pub const MAX_STREAM_FRAME_BYTES: usize = 1024 * 1024;
+/// As [`MAX_STREAM_FRAME_BYTES`], for `OpenAI` Responses streams: their first and
+/// last events repeat the request's instructions and tools and the whole answer.
+pub const MAX_RESPONSES_FRAME_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum bytes retained for one complete streamed assistant block.
 /// Excludes allocator and parsed JSON overhead.
 pub const MAX_STREAM_BLOCK_BYTES: usize = 1024 * 1024;

@@ -60,7 +60,8 @@ async fn main() {
 ```
 
 `OpenAiClient` uses the same interface: `OpenAiClient::from_env()` and
-`client.model("gpt-6-luna")`. Provider handles can coexist:
+`client.model("gpt-6-luna")` (Chat Completions) or `client.responses("gpt-6-luna")`
+(Responses API). Provider handles can coexist:
 
 ```rust,ignore
 let mut agent = Agent::new(())
@@ -385,7 +386,11 @@ agent.register_tool_set(set);
 - Claude: `.thinking(ThinkingConfig::Adaptive)` or `Budget(2048)` → Anthropic `thinking`, in the
   form the model takes, with summarized thinking text. `output_config.effort` via `extra` is fitted
   to the model's levels (dropped where it has none).
-- OpenAI: `reasoning_effort` via the request `extra` passthrough (reasoning models only).
+- OpenAI Chat Completions: `reasoning_effort` via the request `extra` passthrough (reasoning models
+  only). GPT-6 models take tools there only without reasoning.
+- OpenAI Responses: `client.responses("gpt-6-luna")` instead of `client.model(…)` reasons and calls
+  tools in one request; `extra` carries `reasoning: { effort }`. Requests are stateless
+  (`store: false`), and the model's own reasoning items are not sent back between turns.
 
 ## Examples
 

@@ -9,11 +9,16 @@ pub(super) struct Frame {
     pub(super) event: Option<String>,
     pub(super) data: Vec<u8>,
 }
-#[derive(Default)]
 pub(super) struct Framer {
     line: Vec<u8>,
     data: Vec<u8>,
     event: Option<String>,
+    limit: usize,
+}
+impl Default for Framer {
+    fn default() -> Self {
+        Self::with_limit(MAX_FRAME_BYTES)
+    }
 }
 fn decode_error(message: &str) -> ProviderError {
     ProviderError::Decode {
@@ -22,13 +27,23 @@ fn decode_error(message: &str) -> ProviderError {
     }
 }
 impl Framer {
+    /// A framer whose lines and event payloads hold at most `limit` bytes.
+    pub(super) const fn with_limit(limit: usize) -> Self {
+        Self {
+            line: Vec::new(),
+            data: Vec::new(),
+            event: None,
+            limit,
+        }
+    }
+
     /// Accept one line segment, optionally ending in LF. Callers split chunks
     /// with `split_inclusive` so each byte is scanned once without front drains.
     pub(super) fn accept(&mut self, part: &[u8]) -> Result<Option<Frame>, ProviderError> {
         let (bytes, complete) = part
             .strip_suffix(b"\n")
             .map_or((part, false), |line| (line, true));
-        if self.line.len().saturating_add(bytes.len()) > MAX_FRAME_BYTES {
+        if self.line.len().saturating_add(bytes.len()) > self.limit {
             return Err(decode_error("SSE line exceeded its byte limit"));
         }
         self.line.extend_from_slice(bytes);
@@ -60,7 +75,7 @@ impl Framer {
                     .len()
                     .saturating_add(separator)
                     .saturating_add(value.len())
-                    > MAX_FRAME_BYTES
+                    > self.limit
                 {
                     return Err(decode_error("SSE event exceeded its byte limit"));
                 }

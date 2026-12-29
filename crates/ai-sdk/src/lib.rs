@@ -51,10 +51,10 @@ pub use message::{
 };
 pub use middleware::AgentMiddleware;
 pub use provider::{
-    ChatRequest, ChatResponse, DEFAULT_RESPONSE_BYTE_LIMIT, EventStream, MAX_STREAM_BLOCK_BYTES,
-    MAX_STREAM_FRAME_BYTES, MAX_STREAM_OPEN_BLOCKS, MAX_STREAM_RESPONSE_BLOCKS,
-    MAX_STREAM_RESPONSE_BYTES, Provider, ProviderCapabilities, StopReason, StreamEvent,
-    ThinkingConfig, ThinkingSupport, ToolChoice, ToolDef, event_stream,
+    ChatRequest, ChatResponse, DEFAULT_RESPONSE_BYTE_LIMIT, EventStream, MAX_RESPONSES_FRAME_BYTES,
+    MAX_STREAM_BLOCK_BYTES, MAX_STREAM_FRAME_BYTES, MAX_STREAM_OPEN_BLOCKS,
+    MAX_STREAM_RESPONSE_BLOCKS, MAX_STREAM_RESPONSE_BYTES, Provider, ProviderCapabilities,
+    StopReason, StreamEvent, ThinkingConfig, ThinkingSupport, ToolChoice, ToolDef, event_stream,
 };
 pub use retry::{RetryPolicy, Retryable, classify};
 pub use skill::{Skill, SkillContent, SkillLoader};
@@ -73,9 +73,9 @@ pub use provider::claude::thinks_unasked as claude_thinks_unasked;
 #[cfg(feature = "claude")]
 pub use provider::claude::{ClaudeClient, ClaudeModel};
 
-/// The built-in `OpenAI` provider (Chat Completions).
+/// The built-in `OpenAI` provider (Chat Completions and Responses).
 #[cfg(feature = "openai")]
-pub use provider::openai::{OpenAiClient, OpenAiModel};
+pub use provider::openai::{OpenAiClient, OpenAiModel, OpenAiResponsesModel};
 
 /// Internal test hooks for offline provider-body/cache assertions. Not part of
 /// the stable public API; shapes may change without notice.

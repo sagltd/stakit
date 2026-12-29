@@ -4,6 +4,20 @@ use super::{Accum, response::decode_error};
 use crate::provider::sse::{ByteStream, Framer, drive};
 use crate::{EventStream, ProviderError, StreamEvent, Usage};
 
+/// The `OpenAI` event in one SSE payload.
+pub(super) fn event_json(data: &[u8]) -> Result<serde_json::Value, ProviderError> {
+    serde_json::from_slice(data).map_err(|_| decode_error("invalid OpenAI SSE JSON"))
+}
+
+/// Puts [`StreamEvent::Start`] ahead of the first event's `events`; no usage is
+/// known before the end.
+pub(super) fn with_start(started: &mut bool, events: &mut Vec<StreamEvent>) {
+    if !std::mem::replace(started, true) {
+        let usage = Usage::zero();
+        events.insert(0, StreamEvent::Start { usage });
+    }
+}
+
 #[derive(Default)]
 struct Decoder {
     framer: Framer,
@@ -19,18 +33,8 @@ impl Decoder {
         if frame.data == b"[DONE]" {
             return self.accum.finish();
         }
-        let event = serde_json::from_slice(&frame.data)
-            .map_err(|_| decode_error("invalid OpenAI SSE JSON"))?;
-        let mut events = self.accum.push(&event)?;
-        if !self.started {
-            self.started = true;
-            events.insert(
-                0,
-                StreamEvent::Start {
-                    usage: Usage::zero(),
-                },
-            );
-        }
+        let mut events = self.accum.push(&event_json(&frame.data)?)?;
+        with_start(&mut self.started, &mut events);
         Ok(events)
     }
 }
